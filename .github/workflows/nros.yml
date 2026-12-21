@@ -1,0 +1,110 @@
+# nano-ros port CI (nano-ros RFC-0157 D6/D8). One required check, `nros`,
+# aggregating:
+#   manifest     -- carried headers are upstream's; the install list is the manifest's
+#   port         -- the runtime test against the port, g++ and clang++
+#   install      -- the installed package config resolves for a plain CMake consumer
+#   freestanding -- the port parses -ffreestanding, and -nostdinc++ on nano-ros's shims
+#   parity       -- the same runtime test, unchanged, against ROS Humble's own package
+name: nros
+
+on:
+  push:
+    branches: ["nros/**"]
+    tags: ["*-nros.*"]
+  pull_request:
+    branches: ["nros/**"]
+  workflow_dispatch:
+
+env:
+  PKG: angles
+  # nano-ros commit the freestanding probes read the minimal libc++ shims from.
+  # A nano-ros commit until the first release whose shims parse every port;
+  # then that release's tag.
+  NANO_ROS_REF: 302ee03f2ef274dc4ea2eea829bb687f88097563
+
+jobs:
+  manifest:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: python3 scripts/nros/check-port.py
+
+  port:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        cxx: [g++, clang++]
+    steps:
+      - uses: actions/checkout@v4
+      - name: runtime test against the port (${{ matrix.cxx }})
+        run: |
+          ${{ matrix.cxx }} -std=c++17 -Wall -Wextra -Werror -I"$PKG/include" \
+            -o port_runtime "$PKG/test/nros/${PKG}_port_runtime.cpp" -lm
+          ./port_runtime
+
+  install:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: install without ament, then find_package from a consumer
+        run: |
+          cmake -S "$PKG" -B build/pkg
+          cmake --install build/pkg --prefix "$PWD/prefix"
+          cmake -S "$PKG/test/nros/consumer" -B build/consumer -DCMAKE_PREFIX_PATH="$PWD/prefix"
+          cmake --build build/consumer
+          if grep -rq "$PWD/$PKG/include" build/consumer/compile_commands.json; then
+            echo "ERROR: the consumer reached the source tree, not the installed package" >&2; exit 1
+          fi
+          ./build/consumer/consumer_runtime
+
+  freestanding:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/nano-ros
+          ref: ${{ env.NANO_ROS_REF }}
+          path: nano-ros
+          sparse-checkout: |
+            zephyr/cxx-compat
+            packages/boards/nros-board-threadx-qemu-riscv64/cxx-compat
+      - name: parse freestanding
+        run: |
+          for shim in "" nano-ros/packages/boards/nros-board-threadx-qemu-riscv64/cxx-compat nano-ros/zephyr/cxx-compat; do
+            flags=()
+            if [ -n "$shim" ]; then
+              test -d "$shim" || { echo "ERROR: $shim is missing from nano-ros@$NANO_ROS_REF" >&2; exit 1; }
+              flags=(-nostdinc++ -isystem "$shim")
+            fi
+            echo "  - ${shim:-host libstdc++}"
+            g++ -std=c++14 -ffreestanding -fno-exceptions -fno-rtti -Wall -Wextra -Werror \
+              "${flags[@]}" -I"$PKG/include" -fsyntax-only "$PKG/test/nros/${PKG}_freestanding_probe.cpp"
+          done
+
+  parity:
+    runs-on: ubuntu-24.04
+    container: ros:humble-ros-base
+    steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends ros-humble-angles
+      - uses: actions/checkout@v4
+      - name: runtime test against ROS Humble's own package
+        shell: bash
+        run: |
+          source /opt/ros/humble/setup.bash
+          cmake -S "$PKG/test/nros/upstream-parity" -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          cmake --build build
+          if grep -q "$GITHUB_WORKSPACE/$PKG/include" build/compile_commands.json; then
+            echo "ERROR: the upstream build reached this repository's headers; it would check the port against itself" >&2; exit 1
+          fi
+          ./build/${PKG}_upstream_runtime
+
+  nros:
+    if: always()
+    needs: [manifest, port, install, freestanding, parity]
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          echo '${{ toJSON(needs) }}' | python3 -c 'import json,sys; n=json.load(sys.stdin); bad=[k for k,v in n.items() if v["result"]!="success"]; print("failed:", bad) if bad else print("all green"); sys.exit(1 if bad else 0)'
