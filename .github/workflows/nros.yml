@@ -60,7 +60,11 @@ jobs:
           ./build/consumer/consumer_runtime
 
   freestanding:
-    runs-on: ubuntu-24.04
+    # GCC 11 (jammy), the compiler nano-ros's own freestanding check runs.
+    # GCC 13's libstdc++ makes <cmath> hosted-only, and its <math.h> wrapper
+    # includes <cmath>, so the host-libstdc++ arm differs by compiler; the
+    # shim arms are what a freestanding target actually compiles against.
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
