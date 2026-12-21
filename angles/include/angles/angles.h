@@ -32,15 +32,40 @@
 *  POSSIBILITY OF SUCH DAMAGE.
 *********************************************************************/
 
+// nano-ros: AUTHORED, mirroring upstream's `angles/angles.h` from angles
+// 1.15.0 (ros-humble-angles 1.15.0-1jammy, see UPSTREAM.toml). Upstream
+// includes <algorithm> and <cmath>, which a freestanding C++ implementation
+// does not provide, for four facilities: std::min, std::max, std::swap and
+// std::fabs. This file is upstream's otherwise unchanged, every name,
+// signature, comment and expression, with those four replaced:
+//
+//   std::min<double>(a, b)  ->  angles::nros_detail::min(a, b)   (b < a ? b : a)
+//   std::max<double>(a, b)  ->  angles::nros_detail::max(a, b)   (a < b ? b : a)
+//   std::swap(a, b)         ->  angles::nros_detail::swap(a, b)
+//   std::fabs(x)            ->  fabs(x), from <math.h>
+//
+// which are the standard's definitions of the first three, and the same
+// function for the fourth. <math.h> also gives `fmod` and `M_PI`; M_PI is
+// defined here only if <math.h> did not (a strict-ANSI newlib hides it).
+
 #ifndef GEOMETRY_ANGLES_UTILS_H
 #define GEOMETRY_ANGLES_UTILS_H
 
 #define _USE_MATH_DEFINES
-#include <algorithm>
-#include <cmath>
+#include <math.h>
+
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
 
 namespace angles
 {
+  namespace nros_detail
+  {
+    static inline double min(double a, double b) { return (b < a) ? b : a; }
+    static inline double max(double a, double b) { return (a < b) ? b : a; }
+    static inline void swap(double &a, double &b) { double t = a; a = b; b = t; }
+  }
 
   /*!
    * \brief Convert degrees to radians
@@ -152,14 +177,14 @@ namespace angles
     if(delta[0] == 0)
     {
       result_min_delta = delta[0];
-      result_max_delta = std::max<double>(delta[1],delta[3]);
+      result_max_delta = nros_detail::max(delta[1],delta[3]);
       return true;
     }
 
     if(delta[1] == 0)
     {
         result_max_delta = delta[1];
-        result_min_delta = std::min<double>(delta[0],delta[2]);
+        result_min_delta = nros_detail::min(delta[0],delta[2]);
         return true;
     }
 
@@ -227,8 +252,8 @@ namespace angles
     double delta_2pi = two_pi_complement(delta);
 
     // "sort" distances so that delta is shorter than delta_2pi
-    if(std::fabs(delta) > std::fabs(delta_2pi))
-      std::swap(delta, delta_2pi);
+    if(fabs(delta) > fabs(delta_2pi))
+      nros_detail::swap(delta, delta_2pi);
 
     if(left_limit > right_limit) {
       // If limits are something like [PI/2 , -PI/2] it actually means that we
@@ -315,9 +340,9 @@ namespace angles
       {
         find_min_max_delta(to,left_limit,right_limit,min_delta_to,max_delta_to);
           if(fabs(min_delta_to) < fabs(max_delta_to))
-            shortest_angle = std::max<double>(delta,delta_mod_2pi);
+            shortest_angle = nros_detail::max(delta,delta_mod_2pi);
           else if(fabs(min_delta_to) > fabs(max_delta_to))
-            shortest_angle =  std::min<double>(delta,delta_mod_2pi);
+            shortest_angle =  nros_detail::min(delta,delta_mod_2pi);
           else
           {
             if (fabs(delta) < fabs(delta_mod_2pi))
@@ -333,9 +358,9 @@ namespace angles
         find_min_max_delta(to,left_limit,right_limit,min_delta_to,max_delta_to);
 
           if(fabs(min_delta) < fabs(max_delta))
-            shortest_angle = std::min<double>(delta,delta_mod_2pi);
+            shortest_angle = nros_detail::min(delta,delta_mod_2pi);
           else if (fabs(min_delta) > fabs(max_delta))
-            shortest_angle =  std::max<double>(delta,delta_mod_2pi);
+            shortest_angle =  nros_detail::max(delta,delta_mod_2pi);
           else
           {
             if (fabs(delta) < fabs(delta_mod_2pi))
